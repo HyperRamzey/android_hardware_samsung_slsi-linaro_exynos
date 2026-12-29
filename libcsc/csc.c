@@ -667,13 +667,6 @@ static CSC_ERRORCODE conv_sw_src_yuvP010(
 {
     CSC_ERRORCODE ret = CSC_ErrorNone;
 
-    char *pSrc  = NULL;
-    char *pDst  = NULL;
-    char *pDstU = NULL;
-    char *pDstV = NULL;
-    int srcOffset, dstOffset;
-    int i, j;
-
     switch (handle->dst_format.color_format) {
     case HAL_PIXEL_FORMAT_YCBCR_P010:  /* bypass */
     case HAL_PIXEL_FORMAT_EXYNOS_YCbCr_P010_M:
@@ -852,7 +845,8 @@ static CSC_ERRORCODE csc_set_format(
         return CSC_ErrorNotInit;
 
     csc_handle = (CSC_HANDLE *)handle;
-    if (csc_handle->csc_method == CSC_METHOD_HW) {
+    if ((csc_handle->csc_method == CSC_METHOD_HW) &&
+        (csc_handle->csc_hw_handle != NULL)) {
         switch (csc_handle->csc_hw_type) {
 #ifdef USES_FIMC
         case CSC_HW_TYPE_FIMC:
@@ -938,7 +932,8 @@ static CSC_ERRORCODE csc_set_buffer(
         return CSC_ErrorNotInit;
 
     csc_handle = (CSC_HANDLE *)handle;
-    if (csc_handle->csc_method == CSC_METHOD_HW) {
+    if ((csc_handle->csc_method == CSC_METHOD_HW) &&
+        (csc_handle->csc_hw_handle != NULL)) {
         switch (csc_handle->csc_hw_type) {
 #ifdef USES_FIMC
         case CSC_HW_TYPE_FIMC:
@@ -989,7 +984,7 @@ CSC_ERRORCODE csc_deinit(
         return ret;
 
     csc_handle = (CSC_HANDLE *)handle;
-    if (csc_handle->csc_method == CSC_METHOD_HW) {
+    if (csc_handle->csc_hw_handle != NULL) {
         switch (csc_handle->csc_hw_type) {
 #ifdef USES_FIMC
         case CSC_HW_TYPE_FIMC:
@@ -998,14 +993,14 @@ CSC_ERRORCODE csc_deinit(
 #endif
 #ifdef USES_GSCALER
         case CSC_HW_TYPE_GSCALER:
-            if (csc_handle->hw_property.fixed_node >= CSC_HW_SC0)
-                exynos_sc_destroy(csc_handle->csc_hw_handle);
+            exynos_sc_destroy(csc_handle->csc_hw_handle);
             break;
 #endif
         default:
             ALOGE("%s:: unsupported csc_hw_type", __func__);
             break;
         }
+        csc_handle->csc_hw_handle = NULL;
     }
 
     free(csc_handle);
@@ -1135,7 +1130,6 @@ CSC_ERRORCODE csc_set_filter_property(
         return CSC_Error;
 
     csc_handle->filter = filter;
-    csc_handle->hw_property.fixed_node = DEFAULT_CSC_HW;
 
     return 0;
 }
@@ -1336,7 +1330,9 @@ CSC_ERRORCODE csc_convert(
     csc_set_buffer(csc_handle);
 
 #ifdef USES_GSCALER
-    if (csc_handle->hw_property.fixed_node >= CSC_HW_SC0)
+    if ((csc_handle->csc_method == CSC_METHOD_HW) &&
+        (csc_handle->csc_hw_handle != NULL) &&
+        (csc_handle->hw_property.fixed_node >= CSC_HW_SC0))
         exynos_sc_set_framerate(csc_handle->csc_hw_handle, csc_handle->frame_rate);
 #endif
 
@@ -1367,15 +1363,20 @@ CSC_ERRORCODE csc_convert_with_rotation(
     csc_set_format(csc_handle);
     csc_set_buffer(csc_handle);
 
+    if ((csc_handle->csc_method == CSC_METHOD_HW) &&
+        (csc_handle->csc_hw_handle != NULL)) {
 #ifdef USES_FIMC
-    exynos_fimc_set_rotation(csc_handle->csc_hw_handle, rotation, flip_horizontal, flip_vertical);
+        if (csc_handle->csc_hw_type == CSC_HW_TYPE_FIMC)
+            exynos_fimc_set_rotation(csc_handle->csc_hw_handle, rotation, flip_horizontal, flip_vertical);
 #endif
 #ifdef USES_GSCALER
-    if (csc_handle->hw_property.fixed_node >= CSC_HW_SC0) {
-        exynos_sc_set_rotation(csc_handle->csc_hw_handle, rotation, flip_horizontal, flip_vertical);
-        exynos_sc_set_framerate(csc_handle->csc_hw_handle, csc_handle->frame_rate);
-    }
+        if ((csc_handle->csc_hw_type == CSC_HW_TYPE_GSCALER) &&
+            (csc_handle->hw_property.fixed_node >= CSC_HW_SC0)) {
+            exynos_sc_set_rotation(csc_handle->csc_hw_handle, rotation, flip_horizontal, flip_vertical);
+            exynos_sc_set_framerate(csc_handle->csc_hw_handle, csc_handle->frame_rate);
+        }
 #endif
+    }
 
     if (csc_handle->csc_method == CSC_METHOD_HW)
         ret = conv_hw(csc_handle);
